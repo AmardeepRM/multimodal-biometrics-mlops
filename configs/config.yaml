@@ -1,0 +1,43 @@
+data:
+  raw_dir: data/raw
+  cache_dir: data/processed
+  image_size: 128
+  num_workers: 4
+  val_split: 0.2
+  pin_memory: true
+
+preprocessing:
+  num_cpus: 4          # Ray parallelism
+  batch_size: 64       # images per Ray task
+  normalize: true
+
+model:
+  fingerprint:
+    in_channels: 1
+    num_filters: [32, 64, 128]
+    dropout: 0.3
+  iris:
+    in_channels: 3
+    pretrained: true
+    dropout: 0.3
+  fusion:
+    weight_fingerprint: 0.5
+    weight_iris: 0.5
+
+training:
+  epochs: 20
+  batch_size: 32
+  lr: 0.001
+  weight_decay: 0.0001
+  scheduler_step: 7
+  scheduler_gamma: 0.1
+  seed: 42
+  use_amp: true
+  checkpoint_dir: outputs/checkpoints
+  log_interval: 10
+
+inference:
+  checkpoint: outputs/checkpoints/best_model.pt
+  batch_size: 64
+  input_dir: data/raw
+  output_path: outputs/predictions.csv
