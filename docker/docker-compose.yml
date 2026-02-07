@@ -1,0 +1,87 @@
+version: "3.9"
+
+# Shared volumes for data and model artifacts
+x-shared-volumes: &shared-volumes
+  - ./data:/app/data
+  - ./outputs:/app/outputs
+  - mlflow-data:/mlflow
+
+services:
+  # ── MLflow Tracking Server ────────────────────────────────────────────────
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.16.0
+    container_name: mlflow-server
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:///mlflow/mlflow.db
+      --default-artifact-root /mlflow/artifacts
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Preprocessing Microservice ────────────────────────────────────────────
+  preprocessing:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.preprocessing
+    container_name: biometrics-preprocessing
+    ports:
+      - "8001:8001"
+    volumes: *shared-volumes
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    depends_on:
+      - mlflow
+
+  # ── Training Microservice ─────────────────────────────────────────────────
+  training:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.training
+    container_name: biometrics-training
+    ports:
+      - "8002:8002"
+    volumes: *shared-volumes
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    depends_on:
+      - mlflow
+
+  # ── Inference Microservice ────────────────────────────────────────────────
+  inference:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.inference
+    container_name: biometrics-inference
+    ports:
+      - "8003:8003"
+    volumes: *shared-volumes
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    depends_on:
+      - mlflow
+
+  # ── Evaluation Microservice ───────────────────────────────────────────────
+  evaluation:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.evaluation
+    container_name: biometrics-evaluation
+    ports:
+      - "8004:8004"
+    volumes: *shared-volumes
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    depends_on:
+      - mlflow
+
+volumes:
+  mlflow-data:

@@ -1,0 +1,70 @@
+.PHONY: install lint test preprocess train evaluate predict api docker-build docker-up docker-down dvc-init dvc-repro
+
+# ── Setup ────────────────────────────────────────────────────────────────────
+install:
+	pip install -e .
+	pip install -r requirements.txt
+
+# ── Quality ──────────────────────────────────────────────────────────────────
+lint:
+	ruff check src/ scripts/ tests/ api/
+	mypy src/ --ignore-missing-imports
+
+test:
+	pytest tests/ -v
+
+# ── Pipeline scripts ─────────────────────────────────────────────────────────
+preprocess:
+	python scripts/preprocess.py
+
+train:
+	python scripts/train.py
+
+evaluate:
+	python scripts/evaluate.py
+
+predict:
+	python scripts/predict.py
+
+# ── API ──────────────────────────────────────────────────────────────────────
+api:
+	uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+# ── MLflow ───────────────────────────────────────────────────────────────────
+mlflow-server:
+	mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db
+
+# ── DVC ──────────────────────────────────────────────────────────────────────
+dvc-init:
+	bash scripts/setup_dvc.sh
+
+dvc-repro:
+	dvc repro
+
+dvc-push:
+	dvc push
+
+dvc-pull:
+	dvc pull
+
+dvc-metrics:
+	dvc metrics show
+
+# ── Docker ───────────────────────────────────────────────────────────────────
+docker-build:
+	docker build -t biometrics-base -f docker/Dockerfile.base .
+	docker build -t biometrics-preprocessing -f docker/Dockerfile.preprocessing .
+	docker build -t biometrics-training -f docker/Dockerfile.training .
+	docker build -t biometrics-inference -f docker/Dockerfile.inference .
+	docker build -t biometrics-evaluation -f docker/Dockerfile.evaluation .
+
+docker-up:
+	cd docker && docker-compose up -d
+
+docker-down:
+	cd docker && docker-compose down
+
+# ── Clean ────────────────────────────────────────────────────────────────────
+clean:
+	rm -rf data/processed outputs/ __pycache__ .pytest_cache mlruns/
+	find . -type d -name __pycache__ -exec rm -rf {} +

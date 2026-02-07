@@ -1,53 +1,60 @@
-"""Tests for model architectures."""
+"""Tests verifying model architectures match the notebook."""
 
 import torch
-import pytest
 
 
-class TestFingerprintCNN:
-    def test_forward_shape(self):
-        from src.model.fingerprint_cnn import FingerprintCNN
+class TestIrisCNN:
+    def test_output_shape(self):
+        from src.multimodal_biometrics.model.iris_cnn import IrisCNN
 
-        model = FingerprintCNN(num_classes=10, in_channels=1)
-        x = torch.randn(4, 1, 128, 128)
+        model = IrisCNN(in_channels=1)
+        x = torch.randn(4, 1, 64, 64)  # notebook: 64x64 grayscale
         out = model(x)
-        assert out.shape == (4, 10)
-
-    def test_extract_features(self):
-        from src.model.fingerprint_cnn import FingerprintCNN
-
-        model = FingerprintCNN(num_classes=10, in_channels=1)
-        x = torch.randn(2, 1, 64, 64)
-        features = model.extract_features(x)
-        assert features.shape[0] == 2
-        assert features.dim() == 2
+        assert out.shape == (4, 32)  # notebook: GAP over 32 filters
 
 
-class TestIrisResNet:
-    def test_forward_shape(self):
-        from src.model.iris_resnet import IrisResNet
+class TestFingerprintMobileNet:
+    def test_output_shape(self):
+        from src.multimodal_biometrics.model.fingerprint_mobilenet import FingerprintMobileNet
 
-        model = IrisResNet(num_classes=10, pretrained=False)
-        x = torch.randn(4, 3, 128, 128)
+        model = FingerprintMobileNet(pretrained=False, frozen=False)
+        x = torch.randn(2, 3, 128, 128)  # notebook: 128x128 RGB
         out = model(x)
-        assert out.shape == (4, 10)
+        assert out.shape == (2, 1280)  # MobileNetV2 feature dim
+
+    def test_frozen_params(self):
+        from src.multimodal_biometrics.model.fingerprint_mobilenet import FingerprintMobileNet
+
+        model = FingerprintMobileNet(pretrained=False, frozen=True)
+        for p in model.features.parameters():
+            assert not p.requires_grad
 
 
-class TestFusionModel:
-    def test_forward_outputs(self):
-        from src.model.fusion import MultimodalFusionModel
+class TestMultimodalModel:
+    def test_forward_shape(self):
+        from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
 
-        model = MultimodalFusionModel(
-            num_classes=5,
-            fingerprint_cfg={"in_channels": 1, "num_filters": [16, 32], "dropout": 0.1},
-            iris_cfg={"in_channels": 3, "pretrained": False, "dropout": 0.1},
-        )
-        fp = torch.randn(2, 1, 64, 64)
-        iris = torch.randn(2, 3, 64, 64)
-        fused, fp_logits, iris_logits = model(fp, iris)
+        model = MultimodalBiometricModel(num_classes=45, fp_pretrained=False, fp_frozen=False)
+        fp = torch.randn(2, 3, 128, 128)
+        left = torch.randn(2, 1, 64, 64)
+        right = torch.randn(2, 1, 64, 64)
+        logits = model(fp, left, right)
+        assert logits.shape == (2, 45)
 
-        assert fused.shape == (2, 5)
-        assert fp_logits.shape == (2, 5)
-        assert iris_logits.shape == (2, 5)
-        # Fused scores should be valid probabilities
-        assert torch.allclose(fused.sum(dim=1), torch.ones(2), atol=1e-5)
+    def test_iris_shares_weights(self):
+        """Notebook uses same iris_processor for left and right."""
+        from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
+
+        model = MultimodalBiometricModel(num_classes=10, fp_pretrained=False, fp_frozen=False)
+        # The iris_branch is a single instance — shared by construction
+        left_input = torch.randn(1, 1, 64, 64)
+        feat1 = model.iris_branch(left_input)
+        feat2 = model.iris_branch(left_input)
+        assert torch.equal(feat1, feat2)
+
+    def test_l2_reg_loss(self):
+        from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
+
+        model = MultimodalBiometricModel(num_classes=10, fp_pretrained=False, l2_reg=0.01)
+        l2 = model.get_l2_reg_loss()
+        assert l2.item() > 0

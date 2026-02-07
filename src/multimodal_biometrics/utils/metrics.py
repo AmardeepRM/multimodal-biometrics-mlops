@@ -1,4 +1,4 @@
-"""Evaluation metrics for biometric recognition."""
+"""Evaluation metrics."""
 
 from dataclasses import dataclass
 
@@ -15,15 +15,12 @@ class MetricsResult:
 
     def __str__(self) -> str:
         return (
-            f"Accuracy: {self.accuracy:.4f} | "
-            f"Precision: {self.precision:.4f} | "
-            f"Recall: {self.recall:.4f} | "
-            f"F1: {self.f1:.4f}"
+            f"Acc={self.accuracy:.4f} | Prec={self.precision:.4f} | "
+            f"Rec={self.recall:.4f} | F1={self.f1:.4f}"
         )
 
 
 def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> MetricsResult:
-    """Compute classification metrics."""
     return MetricsResult(
         accuracy=accuracy_score(y_true, y_pred),
         precision=precision_score(y_true, y_pred, average="macro", zero_division=0),

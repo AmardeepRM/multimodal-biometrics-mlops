@@ -1,67 +1,74 @@
-"""Tests for dataset and data loading."""
+"""Tests for dataset and preprocessing."""
 
 import tempfile
 from pathlib import Path
 
 import numpy as np
-import pytest
 from PIL import Image
 
 
-def _create_dummy_dataset(root: Path, num_subjects: int = 3, num_samples: int = 2) -> None:
-    """Create a minimal fake dataset for testing."""
-    for i in range(num_subjects):
-        subject_dir = root / f"{i:03d}"
-        subject_dir.mkdir(parents=True)
-        for j in range(num_samples):
-            # Fingerprint (grayscale-like)
-            fp = Image.fromarray(np.random.randint(0, 255, (64, 64), dtype=np.uint8), mode="L")
-            fp.save(subject_dir / f"fingerprint_{j}.png")
-            # Iris (RGB)
-            iris = Image.fromarray(np.random.randint(0, 255, (64, 64, 3), dtype=np.uint8), mode="RGB")
-            iris.save(subject_dir / f"iris_{j}.png")
+def _make_dataset(root: Path, n: int = 3) -> None:
+    """Create fake dataset matching real structure."""
+    for i in range(1, n + 1):
+        for d in ["Fingerprint", "left", "right"]:
+            (root / str(i) / d).mkdir(parents=True)
+        Image.fromarray(np.random.randint(0, 255, (96, 103, 3), dtype=np.uint8)).save(
+            root / str(i) / "Fingerprint" / f"{i}__M_finger.BMP"
+        )
+        Image.fromarray(np.random.randint(0, 255, (64, 64), dtype=np.uint8), mode="L").save(
+            root / str(i) / "left" / "aeval1.bmp"
+        )
+        Image.fromarray(np.random.randint(0, 255, (64, 64), dtype=np.uint8), mode="L").save(
+            root / str(i) / "right" / "aevar1.bmp"
+        )
 
 
-class TestBiometricDataset:
-    def test_dataset_loads(self):
-        from src.data.dataset import BiometricDataset
+class TestMultimodalDataset:
+    def test_loads_correct_shapes(self):
+        from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            _create_dummy_dataset(Path(tmpdir), num_subjects=3, num_samples=2)
-            ds = BiometricDataset(tmpdir, image_size=32, split="train", val_split=0.2)
-            assert len(ds) > 0
+            root = Path(tmpdir)
+            _make_dataset(root)
+            ds = MultimodalBiometricDataset(str(root), num_people=3, fp_size=(32, 32), iris_size=(16, 16))
+            assert len(ds) == 3
             assert ds.num_classes == 3
 
-    def test_dataset_returns_correct_shapes(self):
-        from src.data.dataset import BiometricDataset
+            fp, left, right, label = ds[0]
+            assert fp.shape == (3, 32, 32)     # RGB fingerprint
+            assert left.shape == (1, 16, 16)   # grayscale iris
+            assert right.shape == (1, 16, 16)  # grayscale iris
+            assert label == 0                   # zero-based
+
+    def test_skips_missing_modality(self):
+        from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            _create_dummy_dataset(Path(tmpdir))
-            ds = BiometricDataset(tmpdir, image_size=32, split="train", val_split=0.0)
-            fp, iris, label = ds[0]
-            assert fp.shape == (1, 32, 32)
-            assert iris.shape == (3, 32, 32)
-            assert isinstance(label, int)
+            root = Path(tmpdir)
+            _make_dataset(root, n=2)
+            # Remove iris for person 2
+            (root / "2" / "left" / "aeval1.bmp").unlink()
+            ds = MultimodalBiometricDataset(str(root), num_people=2, fp_size=(32, 32), iris_size=(16, 16))
+            assert len(ds) == 1  # only person 1 loaded
 
     def test_train_val_split(self):
-        from src.data.dataset import BiometricDataset
+        from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset, create_train_val_split
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            _create_dummy_dataset(Path(tmpdir), num_subjects=5, num_samples=4)
-            train_ds = BiometricDataset(tmpdir, image_size=32, split="train", val_split=0.2)
-            val_ds = BiometricDataset(tmpdir, image_size=32, split="val", val_split=0.2)
-            total = len(train_ds) + len(val_ds)
-            assert total == 20  # 5 subjects * 4 samples
+            root = Path(tmpdir)
+            _make_dataset(root, n=10)
+            ds = MultimodalBiometricDataset(str(root), num_people=10, fp_size=(32, 32), iris_size=(16, 16))
+            train_idx, val_idx = create_train_val_split(ds, val_split=0.2)
+            assert len(train_idx) + len(val_idx) == 10
+            assert len(val_idx) == 2
 
 
 class TestPreprocessing:
-    def test_discover_images(self):
-        from src.data.preprocessing import discover_images
+    def test_discover_person_dirs(self):
+        from src.multimodal_biometrics.data.preprocessing import discover_person_dirs
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            _create_dummy_dataset(Path(tmpdir))
-            result = discover_images(tmpdir)
-            assert "fingerprint" in result
-            assert "iris" in result
-            assert len(result["fingerprint"]) == 6  # 3 subjects * 2 samples
-            assert len(result["iris"]) == 6
+            root = Path(tmpdir)
+            _make_dataset(root, n=5)
+            dirs = discover_person_dirs(str(root), num_people=5)
+            assert len(dirs) == 5

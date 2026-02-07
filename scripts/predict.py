@@ -1,47 +1,38 @@
-"""Inference entry point."""
+"""Run inference on a subject directory."""
 
 import logging
 
 import hydra
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
+import sys
+sys.path.append(".")  # for src imports in this script
+from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset
+from src.multimodal_biometrics.pipeline.inference import Predictor
 
-from src.data.dataset import BiometricDataset
-from src.pipeline.inference import Predictor
-
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
 
 @hydra.main(config_path="../configs", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
-    # We need num_classes from the dataset structure
-    ds = BiometricDataset(
-        raw_dir=cfg.data.raw_dir,
-        image_size=cfg.data.image_size,
-        split="train",
-        val_split=0.0,
-    )
-    num_classes = ds.num_classes
-    label_map_inv = {v: k for k, v in ds.label_map.items()}
+    ds = MultimodalBiometricDataset(raw_dir=cfg.data.raw_dir, num_people=cfg.data.num_people)
 
     predictor = Predictor(
         checkpoint_path=cfg.inference.checkpoint,
-        num_classes=num_classes,
-        fingerprint_cfg=OmegaConf.to_container(cfg.model.fingerprint),
-        iris_cfg=OmegaConf.to_container(cfg.model.iris),
-        fusion_cfg=OmegaConf.to_container(cfg.model.fusion),
-        image_size=cfg.data.image_size,
+        num_classes=ds.num_classes,
+        fp_size=tuple(cfg.preprocessing.fingerprint_size),
+        iris_size=tuple(cfg.preprocessing.iris_size),
     )
 
-    results = predictor.predict_subject_dir(cfg.inference.input_dir)
-
-    for i, result in enumerate(results):
-        pred_id = label_map_inv.get(result["predicted_class"], "unknown")
-        logger.info(
-            f"Sample {i}: Predicted={pred_id} "
-            f"(class={result['predicted_class']}, "
-            f"confidence={result['confidence']:.4f})"
-        )
+    # Predict on a few subjects
+    for pid in [1, 2, 3]:
+        subject_dir = f"{cfg.data.raw_dir}/{pid}"
+        result = predictor.predict_subject_dir(subject_dir)
+        if result:
+            logger.info(
+                f"Subject {pid}: predicted={result['predicted_class']} "
+                f"confidence={result['confidence']:.4f}"
+            )
 
 
 if __name__ == "__main__":

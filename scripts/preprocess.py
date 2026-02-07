@@ -1,59 +1,42 @@
-"""Preprocess raw biometric images using Ray parallelism and cache to parquet."""
+"""Preprocess all modalities in parallel with Ray → cache to parquet."""
 
 import logging
-from pathlib import Path
 
 import hydra
 from omegaconf import DictConfig
+import sys
+sys.path.append(".")  # for src imports in this script
+from src.multimodal_biometrics.data.parquet_cache import cache_exists, save_modality_cache
+from src.multimodal_biometrics.data.preprocessing import discover_person_dirs, preprocess_all_parallel
 
-from src.data.parquet_cache import cache_exists, save_to_parquet
-from src.data.preprocessing import discover_images, preprocess_parallel
-
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
 
 @hydra.main(config_path="../configs", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
-    cache_dir = cfg.data.cache_dir
-
-    if cache_exists(cache_dir):
-        logger.info(f"Cache already exists at {cache_dir}. Skipping preprocessing.")
+    if cache_exists(cfg.data.cache_dir):
+        logger.info(f"Cache exists at {cfg.data.cache_dir}. Delete to re-run.")
         return
 
-    # Discover images
-    images = discover_images(cfg.data.raw_dir)
+    person_dirs = discover_person_dirs(cfg.data.raw_dir, cfg.data.num_people)
+    person_ids = list(range(len(person_dirs)))
 
-    # Process fingerprints (grayscale)
-    logger.info("Preprocessing fingerprints...")
-    fp_results = preprocess_parallel(
-        images["fingerprint"],
-        size=cfg.data.image_size,
-        grayscale=True,
+    results = preprocess_all_parallel(
+        person_dirs,
+        fp_size=tuple(cfg.preprocessing.fingerprint_size),
+        iris_size=tuple(cfg.preprocessing.iris_size),
         num_cpus=cfg.preprocessing.num_cpus,
         batch_size=cfg.preprocessing.batch_size,
     )
-    # Add metadata
-    for record in fp_results:
-        record["modality"] = "fingerprint"
-        record["subject_id"] = Path(record["path"]).parent.name
 
-    save_to_parquet(fp_results, f"{cache_dir}/fingerprint.parquet")
+    for modality in ["fingerprint", "iris_left", "iris_right"]:
+        save_modality_cache(
+            results[modality],
+            person_ids,
+            f"{cfg.data.cache_dir}/{modality}.parquet",
+        )
 
-    # Process iris images (RGB)
-    logger.info("Preprocessing iris images...")
-    iris_results = preprocess_parallel(
-        images["iris"],
-        size=cfg.data.image_size,
-        grayscale=False,
-        num_cpus=cfg.preprocessing.num_cpus,
-        batch_size=cfg.preprocessing.batch_size,
-    )
-    for record in iris_results:
-        record["modality"] = "iris"
-        record["subject_id"] = Path(record["path"]).parent.name
-
-    save_to_parquet(iris_results, f"{cache_dir}/iris.parquet")
     logger.info("Preprocessing complete.")
 
 

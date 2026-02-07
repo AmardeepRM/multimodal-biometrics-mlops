@@ -1,4 +1,4 @@
-"""Training pipeline with reproducibility, AMP, and checkpointing."""
+"""Training pipeline with early stopping, best model checkpointing, and MLflow tracking."""
 
 import logging
 import time
@@ -11,147 +11,161 @@ from torch.cuda.amp import GradScaler, autocast
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.model.fusion import MultimodalFusionModel
-from src.utils.metrics import compute_metrics
+from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
+from src.multimodal_biometrics.utils.early_stopping import EarlyStopping
+from src.multimodal_biometrics.utils.metrics import compute_metrics
 
 logger = logging.getLogger(__name__)
 
 
 class Trainer:
-    """Handles model training, validation, and checkpointing.
-
-    Features:
-        - Mixed precision training (AMP)
-        - Per-branch + fusion loss
-        - Best model checkpointing
-        - Epoch-level metrics logging
-    """
+    """Training loop with AMP, L2 regularization, early stopping, MLflow, and checkpointing."""
 
     def __init__(
         self,
-        model: MultimodalFusionModel,
+        model: MultimodalBiometricModel,
         train_loader: DataLoader,
         val_loader: DataLoader,
-        lr: float = 1e-3,
-        weight_decay: float = 1e-4,
-        scheduler_step: int = 7,
-        scheduler_gamma: float = 0.1,
+        lr: float = 1e-4,
         use_amp: bool = True,
         checkpoint_dir: str = "outputs/checkpoints",
         device: str | None = None,
+        # Early stopping params
+        early_stopping_enabled: bool = True,
+        early_stopping_patience: int = 7,
+        early_stopping_min_delta: float = 0.001,
+        early_stopping_monitor: str = "val_loss",
+        # MLflow params
+        mlflow_enabled: bool = False,
     ):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.model = model.to(self.device)
         self.train_loader = train_loader
         self.val_loader = val_loader
         self.use_amp = use_amp and self.device == "cuda"
+        self.mlflow_enabled = mlflow_enabled
 
         self.criterion = nn.CrossEntropyLoss()
-        self.optimizer = torch.optim.Adam(
-            model.parameters(), lr=lr, weight_decay=weight_decay
-        )
-        self.scheduler = torch.optim.lr_scheduler.StepLR(
-            self.optimizer, step_size=scheduler_step, gamma=scheduler_gamma
-        )
+        self.optimizer = torch.optim.Adam(model.parameters(), lr=lr)
         self.scaler = GradScaler(enabled=self.use_amp)
 
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.best_val_acc = 0.0
+        self.best_val_loss = float("inf")
 
-    def train_epoch(self, epoch: int) -> float:
-        """Run one training epoch. Returns average loss."""
+        # Early stopping
+        self.early_stopping: EarlyStopping | None = None
+        if early_stopping_enabled:
+            self.early_stopping = EarlyStopping(
+                patience=early_stopping_patience,
+                min_delta=early_stopping_min_delta,
+                monitor=early_stopping_monitor,
+            )
+            logger.info(
+                f"EarlyStopping enabled: monitor={early_stopping_monitor}, "
+                f"patience={early_stopping_patience}, min_delta={early_stopping_min_delta}"
+            )
+
+    def _train_epoch(self, epoch: int) -> float:
         self.model.train()
         total_loss = 0.0
-        num_batches = 0
 
-        pbar = tqdm(self.train_loader, desc=f"Epoch {epoch} [train]")
-        for fp_imgs, iris_imgs, labels in pbar:
-            fp_imgs = fp_imgs.to(self.device)
-            iris_imgs = iris_imgs.to(self.device)
+        pbar = tqdm(self.train_loader, desc=f"Epoch {epoch} [train]", leave=False)
+        for fp, left, right, labels in pbar:
+            fp = fp.to(self.device)
+            left = left.to(self.device)
+            right = right.to(self.device)
             labels = labels.to(self.device)
 
             self.optimizer.zero_grad()
 
             with autocast(enabled=self.use_amp):
-                fused_scores, fp_logits, iris_logits = self.model(fp_imgs, iris_imgs)
-
-                # Combined loss: per-branch CE + fusion CE
-                loss_fp = self.criterion(fp_logits, labels)
-                loss_iris = self.criterion(iris_logits, labels)
-                loss_fused = self.criterion(fused_scores, labels)
-                loss = 0.3 * loss_fp + 0.3 * loss_iris + 0.4 * loss_fused
+                logits = self.model(fp, left, right)
+                ce_loss = self.criterion(logits, labels)
+                l2_loss = self.model.get_l2_reg_loss()
+                loss = ce_loss + l2_loss
 
             self.scaler.scale(loss).backward()
             self.scaler.step(self.optimizer)
             self.scaler.update()
 
             total_loss += loss.item()
-            num_batches += 1
             pbar.set_postfix(loss=f"{loss.item():.4f}")
 
-        avg_loss = total_loss / max(num_batches, 1)
-        return avg_loss
+        return total_loss / max(len(self.train_loader), 1)
 
     @torch.no_grad()
-    def validate(self) -> tuple[float, float]:
-        """Run validation. Returns (loss, accuracy)."""
+    def _validate(self) -> tuple[float, float, dict]:
+        """Returns (val_loss, val_acc, full_metrics_dict)."""
         self.model.eval()
         total_loss = 0.0
-        all_preds = []
-        all_labels = []
+        all_preds, all_labels = [], []
 
-        for fp_imgs, iris_imgs, labels in self.val_loader:
-            fp_imgs = fp_imgs.to(self.device)
-            iris_imgs = iris_imgs.to(self.device)
+        for fp, left, right, labels in self.val_loader:
+            fp = fp.to(self.device)
+            left = left.to(self.device)
+            right = right.to(self.device)
             labels = labels.to(self.device)
 
             with autocast(enabled=self.use_amp):
-                fused_scores, fp_logits, iris_logits = self.model(fp_imgs, iris_imgs)
-                loss = self.criterion(fused_scores, labels)
+                logits = self.model(fp, left, right)
+                loss = self.criterion(logits, labels)
 
             total_loss += loss.item()
-            preds = fused_scores.argmax(dim=1).cpu().numpy()
-            all_preds.extend(preds)
+            all_preds.extend(logits.argmax(dim=1).cpu().numpy())
             all_labels.extend(labels.cpu().numpy())
 
         avg_loss = total_loss / max(len(self.val_loader), 1)
         metrics = compute_metrics(np.array(all_labels), np.array(all_preds))
-        return avg_loss, metrics.accuracy
+        metrics_dict = {
+            "val_loss": avg_loss,
+            "val_accuracy": metrics.accuracy,
+            "val_precision": metrics.precision,
+            "val_recall": metrics.recall,
+            "val_f1": metrics.f1,
+        }
+        return avg_loss, metrics.accuracy, metrics_dict
 
-    def save_checkpoint(self, epoch: int, val_acc: float) -> None:
-        """Save model checkpoint."""
-        path = self.checkpoint_dir / f"checkpoint_epoch_{epoch}.pt"
-        torch.save({
+    def _save_checkpoint(self, epoch: int, val_loss: float, val_acc: float) -> str | None:
+        """Save epoch checkpoint. Save best_model.pt if this is the best epoch.
+
+        Returns path to best_model.pt if it was updated, else None.
+        """
+        state = {
             "epoch": epoch,
             "model_state_dict": self.model.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
             "val_acc": val_acc,
-        }, path)
+            "val_loss": val_loss,
+        }
+        torch.save(state, self.checkpoint_dir / f"epoch_{epoch}.pt")
 
+        best_saved = None
         if val_acc > self.best_val_acc:
             self.best_val_acc = val_acc
+            self.best_val_loss = val_loss
             best_path = self.checkpoint_dir / "best_model.pt"
-            torch.save({
-                "epoch": epoch,
-                "model_state_dict": self.model.state_dict(),
-                "val_acc": val_acc,
-            }, best_path)
-            logger.info(f"New best model saved (acc={val_acc:.4f})")
+            torch.save(state, best_path)
+            logger.info(f"  ★ New best model saved: acc={val_acc:.4f}, loss={val_loss:.4f} → {best_path}")
+            best_saved = str(best_path)
 
-    def fit(self, epochs: int, log_interval: int = 10) -> dict:
-        """Full training loop.
+        return best_saved
 
-        Returns:
-            Dict with training history (losses, accuracies per epoch).
+    def fit(self, epochs: int = 50) -> dict:
+        """Full training loop with early stopping and MLflow logging.
+
+        Returns history dict with per-epoch metrics.
         """
-        history = {"train_loss": [], "val_loss": [], "val_acc": []}
+        history: dict[str, list[float]] = {
+            "train_loss": [], "val_loss": [], "val_acc": [],
+        }
         start = time.time()
+        stopped_epoch = epochs
 
         for epoch in range(1, epochs + 1):
-            train_loss = self.train_epoch(epoch)
-            val_loss, val_acc = self.validate()
-            self.scheduler.step()
+            train_loss = self._train_epoch(epoch)
+            val_loss, val_acc, val_metrics = self._validate()
 
             history["train_loss"].append(train_loss)
             history["val_loss"].append(val_loss)
@@ -161,15 +175,32 @@ class Trainer:
                 f"Epoch {epoch}/{epochs} | "
                 f"Train Loss: {train_loss:.4f} | "
                 f"Val Loss: {val_loss:.4f} | "
-                f"Val Acc: {val_acc:.4f} | "
-                f"LR: {self.scheduler.get_last_lr()[0]:.6f}"
+                f"Val Acc: {val_acc:.4f}"
             )
 
-            self.save_checkpoint(epoch, val_acc)
+            # Save checkpoint + best_model.pt
+            self._save_checkpoint(epoch, val_loss, val_acc)
+
+            # MLflow per-epoch logging
+            if self.mlflow_enabled:
+                try:
+                    import mlflow
+                    mlflow.log_metrics({"train_loss": train_loss, **val_metrics}, step=epoch)
+                except Exception as e:
+                    logger.warning(f"MLflow logging failed: {e}")
+
+            # Early stopping check
+            if self.early_stopping is not None:
+                monitor_val = val_loss if self.early_stopping.monitor == "val_loss" else val_acc
+                if self.early_stopping.step(monitor_val):
+                    stopped_epoch = epoch
+                    logger.info(f"Training stopped early at epoch {epoch}")
+                    break
 
         elapsed = time.time() - start
         logger.info(
-            f"Training complete in {elapsed:.1f}s | "
+            f"Training done in {elapsed:.1f}s | "
+            f"Stopped at epoch {stopped_epoch}/{epochs} | "
             f"Best Val Acc: {self.best_val_acc:.4f}"
         )
         return history

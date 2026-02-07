@@ -1,43 +1,71 @@
+# ── Data ─────────────────────────────────────────────────────────────────────
 data:
-  raw_dir: data/raw
+  raw_dir: data/raw/IRIS and FINGERPRINT DATASET
   cache_dir: data/processed
-  image_size: 128
+  num_people: 45
   num_workers: 4
-  val_split: 0.2
   pin_memory: true
 
+# ── Preprocessing (Ray) ─────────────────────────────────────────────────────
 preprocessing:
-  num_cpus: 4          # Ray parallelism
-  batch_size: 64       # images per Ray task
-  normalize: true
-
-model:
-  fingerprint:
-    in_channels: 1
-    num_filters: [32, 64, 128]
-    dropout: 0.3
-  iris:
-    in_channels: 3
-    pretrained: true
-    dropout: 0.3
-  fusion:
-    weight_fingerprint: 0.5
-    weight_iris: 0.5
-
-training:
-  epochs: 20
+  fingerprint_size: [128, 128]
+  iris_size: [64, 64]
+  num_cpus: 4
   batch_size: 32
-  lr: 0.001
-  weight_decay: 0.0001
-  scheduler_step: 7
-  scheduler_gamma: 0.1
+
+# ── Model ────────────────────────────────────────────────────────────────────
+model:
+  fingerprint_backbone: mobilenet_v2
+  fingerprint_frozen: true
+  iris_filters: [16, 32]
+  classifier_units: 128
+  dropout: 0.5
+  l2_reg: 0.01
+
+# ── Training ─────────────────────────────────────────────────────────────────
+training:
+  epochs: 50
+  batch_size: 8
+  lr: 0.0001
   seed: 42
   use_amp: true
   checkpoint_dir: outputs/checkpoints
-  log_interval: 10
+  val_split: 0.2
+  # Early stopping
+  early_stopping:
+    enabled: true
+    patience: 7
+    min_delta: 0.001
+    monitor: val_loss    # val_loss or val_acc
 
+# ── Inference ────────────────────────────────────────────────────────────────
 inference:
   checkpoint: outputs/checkpoints/best_model.pt
-  batch_size: 64
-  input_dir: data/raw
-  output_path: outputs/predictions.csv
+  batch_size: 16
+
+# ── Evaluation ───────────────────────────────────────────────────────────────
+evaluation:
+  checkpoint: outputs/checkpoints/best_model.pt
+  output_dir: outputs/evaluation
+  batch_size: 16
+  generate_plots: true
+
+# ── MLflow ───────────────────────────────────────────────────────────────────
+mlflow:
+  enabled: true
+  tracking_uri: http://localhost:5000
+  experiment_name: multimodal-biometrics
+  run_name: null
+  registry_model_name: multimodal-biometric-model
+  log_artifacts: true
+
+# ── DVC ──────────────────────────────────────────────────────────────────────
+dvc:
+  remote_name: local_storage
+  remote_url: /tmp/dvc-storage
+
+# ── API ──────────────────────────────────────────────────────────────────────
+api:
+  host: 0.0.0.0
+  port: 8000
+  workers: 1
