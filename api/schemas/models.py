@@ -1,11 +1,16 @@
 """Pydantic schemas for API request/response validation."""
 
 from pydantic import BaseModel, Field
+
+
 # ── Health ───────────────────────────────────────────────────────────────────
+
 class HealthResponse(BaseModel):
     status: str = "ok"
     service: str
     version: str = "0.1.0"
+
+
 # ── Preprocessing ────────────────────────────────────────────────────────────
 
 class PreprocessRequest(BaseModel):
@@ -28,6 +33,7 @@ class PreprocessResponse(BaseModel):
 
 class TrainRequest(BaseModel):
     raw_dir: str = Field(..., description="Path to raw dataset directory")
+    cache_dir: str = Field(default="data/processed", description="Path to parquet cache directory")
     num_people: int = Field(default=45, ge=1)
     epochs: int = Field(default=50, ge=1)
     batch_size: int = Field(default=8, ge=1)
@@ -72,6 +78,7 @@ class PredictResponse(BaseModel):
 
 class EvaluateRequest(BaseModel):
     raw_dir: str = Field(..., description="Path to raw dataset directory")
+    cache_dir: str = Field(default="data/processed", description="Path to parquet cache directory")
     checkpoint_path: str = Field(default="outputs/checkpoints/best_model.pt")
     output_dir: str = Field(default="outputs/evaluation")
     num_people: int = Field(default=45, ge=1)

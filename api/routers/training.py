@@ -1,37 +1,34 @@
 """Training microservice API router."""
 
 import logging
-from fastapi import APIRouter, HTTPException
-from api.schemas.models import TrainRequest, TrainResponse
-from torch.utils.data import DataLoader, Subset
-from src.multimodal_biometrics.data.dataset import (
-    MultimodalBiometricDataset,
-    create_train_val_split,
-)
-from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
-from src.multimodal_biometrics.pipeline import trainer
-from src.multimodal_biometrics.pipeline.trainer import Trainer
-from src.multimodal_biometrics.utils.seed import set_seed
-import math
-logger = logging.getLogger(__name__)
 
+from fastapi import APIRouter, HTTPException
+
+from api.schemas.models import TrainRequest, TrainResponse
+
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/train", tags=["training"])
 
-def _safe_float(x, default=None):
-    if x is None:
-        return default
-    if isinstance(x, float) and (math.isinf(x) or math.isnan(x)):
-        return default
-    return x
 
 @router.post("/run", response_model=TrainResponse)
 async def run_training(request: TrainRequest) -> TrainResponse:
     """Train the multimodal biometric model."""
     try:
+        from torch.utils.data import DataLoader, Subset
+
+        from src.multimodal_biometrics.data.dataset import (
+            MultimodalBiometricDataset,
+            create_train_val_split,
+        )
+        from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
+        from src.multimodal_biometrics.pipeline.trainer import Trainer
+        from src.multimodal_biometrics.utils.seed import set_seed
+
         set_seed(request.seed)
 
         full_ds = MultimodalBiometricDataset(
             raw_dir=request.raw_dir, num_people=request.num_people,
+            cache_dir=request.cache_dir,
         )
         train_idx, val_idx = create_train_val_split(
             full_ds, val_split=request.val_split, seed=request.seed,
@@ -58,8 +55,10 @@ async def run_training(request: TrainRequest) -> TrainResponse:
 
         history = trainer.fit(epochs=request.epochs)
 
-        best_acc = _safe_float(trainer.best_val_acc, 0.0)
-        best_loss = _safe_float(trainer.best_val_loss, 0.0)
+        # Ensure JSON-safe floats (no inf/nan)
+        import math
+        best_acc = trainer.best_val_acc if math.isfinite(trainer.best_val_acc) else 0.0
+        best_loss = trainer.best_val_loss if math.isfinite(trainer.best_val_loss) else 0.0
 
         return TrainResponse(
             status="success",

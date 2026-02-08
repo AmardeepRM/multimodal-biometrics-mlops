@@ -25,6 +25,7 @@ def main(cfg: DictConfig) -> None:
         num_people=cfg.data.num_people,
         fp_size=tuple(cfg.preprocessing.fingerprint_size),
         iris_size=tuple(cfg.preprocessing.iris_size),
+        cache_dir=cfg.data.cache_dir,
     )
 
     _, val_idx = create_train_val_split(

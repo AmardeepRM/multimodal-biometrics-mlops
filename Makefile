@@ -34,6 +34,25 @@ api:
 mlflow-server:
 	mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db
 
+# ── Prefect ──────────────────────────────────────────────────────────────────
+prefect-server:
+	prefect server start
+
+prefect-deploy:
+	python orchestrator/deploy.py
+
+prefect-run-ingestion:
+	python -c "from orchestrator.flows import data_ingestion_flow; data_ingestion_flow()"
+
+prefect-run-training:
+	python -c "from orchestrator.flows import training_flow; training_flow()"
+
+prefect-run-evaluation:
+	python -c "from orchestrator.flows import evaluation_drift_flow; evaluation_drift_flow()"
+
+prefect-run-full:
+	python -c "from orchestrator.flows import full_pipeline_flow; full_pipeline_flow(force_preprocess=True)"
+
 # ── DVC ──────────────────────────────────────────────────────────────────────
 dvc-init:
 	bash scripts/setup_dvc.sh

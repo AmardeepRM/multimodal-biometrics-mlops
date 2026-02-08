@@ -11,7 +11,6 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.cuda.amp import autocast
 from torch.utils.data import DataLoader
 
 from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
@@ -66,7 +65,7 @@ class Evaluator:
             left = left.to(self.device)
             right = right.to(self.device)
 
-            with autocast(enabled=self.device == "cuda"):
+            with torch.amp.autocast("cuda", enabled=self.device == "cuda"):
                 logits = self.model(fp, left, right)
 
             probs = torch.softmax(logits, dim=1).cpu().numpy()

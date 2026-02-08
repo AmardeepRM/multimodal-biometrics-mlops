@@ -83,5 +83,39 @@ services:
     depends_on:
       - mlflow
 
+  # ── Prefect Server (Orchestrator UI) ─────────────────────────────────────
+  prefect-server:
+    image: prefecthq/prefect:3-latest
+    container_name: prefect-server
+    ports:
+      - "4200:4200"
+    volumes:
+      - prefect-data:/root/.prefect
+    command: prefect server start --host 0.0.0.0
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4200/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ── Prefect Worker (runs scheduled flows) ────────────────────────────────
+  prefect-worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.base
+    container_name: prefect-worker
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+      - mlflow-data:/mlflow
+    environment:
+      - PREFECT_API_URL=http://prefect-server:4200/api
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    command: python orchestrator/deploy.py
+    depends_on:
+      - prefect-server
+      - mlflow
+
 volumes:
   mlflow-data:
+  prefect-data:

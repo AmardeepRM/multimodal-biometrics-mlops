@@ -22,12 +22,13 @@ def main(cfg: DictConfig) -> None:
     logger.info(f"Config:\n{OmegaConf.to_yaml(cfg)}")
     set_seed(cfg.training.seed)
 
-    # ── Dataset ──────────────────────────────────────────────────────────────
+    # ── Dataset (uses parquet cache if available, else raw BMPs) ────────────
     full_ds = MultimodalBiometricDataset(
         raw_dir=cfg.data.raw_dir,
         num_people=cfg.data.num_people,
         fp_size=tuple(cfg.preprocessing.fingerprint_size),
         iris_size=tuple(cfg.preprocessing.iris_size),
+        cache_dir=cfg.data.cache_dir,
     )
 
     train_idx, val_idx = create_train_val_split(

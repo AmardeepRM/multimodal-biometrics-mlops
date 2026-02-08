@@ -28,4 +28,6 @@ dependencies = [
     "matplotlib>=3.10.8",
     "seaborn>=0.13.2",
     "httpx>=0.28.1",
+    "prefect>=3.6.16",
+    "pyyaml>=6.0.3",
 ]

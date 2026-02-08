@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 @hydra.main(config_path="../configs", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
-    ds = MultimodalBiometricDataset(raw_dir=cfg.data.raw_dir, num_people=cfg.data.num_people)
+    ds = MultimodalBiometricDataset(raw_dir=cfg.data.raw_dir, num_people=cfg.data.num_people, cache_dir=cfg.data.cache_dir)
 
     predictor = Predictor(
         checkpoint_path=cfg.inference.checkpoint,

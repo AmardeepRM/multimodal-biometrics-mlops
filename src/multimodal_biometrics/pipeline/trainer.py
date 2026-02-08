@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.cuda.amp import GradScaler, autocast
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
@@ -42,16 +41,20 @@ class Trainer:
         self.model = model.to(self.device)
         self.train_loader = train_loader
         self.val_loader = val_loader
-        self.use_amp = use_amp and self.device == "cuda"
         self.mlflow_enabled = mlflow_enabled
+
+        # Detect if CUDA is actually available for AMP
+        self.use_amp = use_amp and self.device == "cuda"
 
         self.criterion = nn.CrossEntropyLoss()
         self.optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-        self.scaler = GradScaler(enabled=self.use_amp)
+
+        # Use non-deprecated AMP API (torch >= 2.0)
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
 
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        self.best_val_acc = 0.0
+        self.best_val_acc = -1.0  # ensures first epoch always saves
         self.best_val_loss = float("inf")
 
         # Early stopping
@@ -80,7 +83,8 @@ class Trainer:
 
             self.optimizer.zero_grad()
 
-            with autocast(enabled=self.use_amp):
+            # Use non-deprecated autocast API
+            with torch.amp.autocast("cuda", enabled=self.use_amp):
                 logits = self.model(fp, left, right)
                 ce_loss = self.criterion(logits, labels)
                 l2_loss = self.model.get_l2_reg_loss()
@@ -108,7 +112,7 @@ class Trainer:
             right = right.to(self.device)
             labels = labels.to(self.device)
 
-            with autocast(enabled=self.use_amp):
+            with torch.amp.autocast("cuda", enabled=self.use_amp):
                 logits = self.model(fp, left, right)
                 loss = self.criterion(logits, labels)
 
@@ -130,6 +134,9 @@ class Trainer:
     def _save_checkpoint(self, epoch: int, val_loss: float, val_acc: float) -> str | None:
         """Save epoch checkpoint. Save best_model.pt if this is the best epoch.
 
+        Uses val_loss as primary criterion (lower is better). If val_loss ties,
+        uses val_acc as tiebreaker. First epoch always saves as best.
+
         Returns path to best_model.pt if it was updated, else None.
         """
         state = {
@@ -141,8 +148,15 @@ class Trainer:
         }
         torch.save(state, self.checkpoint_dir / f"epoch_{epoch}.pt")
 
+        # Save best model: use val_loss improvement OR first epoch
         best_saved = None
-        if val_acc > self.best_val_acc:
+        is_better = (
+            val_loss < self.best_val_loss
+            or (val_loss == self.best_val_loss and val_acc > self.best_val_acc)
+            or self.best_val_acc < 0  # first epoch — always save
+        )
+
+        if is_better:
             self.best_val_acc = val_acc
             self.best_val_loss = val_loss
             best_path = self.checkpoint_dir / "best_model.pt"
@@ -198,6 +212,11 @@ class Trainer:
                     break
 
         elapsed = time.time() - start
+
+        # Ensure best_val_loss is JSON-safe (never inf)
+        if self.best_val_loss == float("inf"):
+            self.best_val_loss = 0.0
+
         logger.info(
             f"Training done in {elapsed:.1f}s | "
             f"Stopped at epoch {stopped_epoch}/{epochs} | "

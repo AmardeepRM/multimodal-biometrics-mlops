@@ -63,7 +63,7 @@ class Predictor:
 
     @torch.no_grad()
     def predict_subject_dir(self, subject_dir: str) -> dict | None:
-        """Predict using first BMP found in each subfolder (mirrors notebook)."""
+        """Predict using first BMP found in each subfolder"""
         path = Path(subject_dir)
 
         def first_bmp(subdir: str) -> str | None:
