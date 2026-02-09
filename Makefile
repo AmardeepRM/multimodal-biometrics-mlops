@@ -26,6 +26,10 @@ evaluate:
 predict:
 	python scripts/predict.py
 
+# ── benchmarking scripts ─────────────────────────────────────────────────────────
+benchmark:
+	python scripts/benchmark.py
+
 # ── API ──────────────────────────────────────────────────────────────────────
 api:
 	uvicorn main:app --host 0.0.0.0 --port 8000 --reload

@@ -63,6 +63,10 @@ mlflow:
 dvc:
   remote_name: local_storage
   remote_url: /tmp/dvc-storage
+  git_remote_path: /home/amar/workspace/dvc/dvc_git
+  dvc_remote_path: /home/amar/workspace/dvc/dvc_db
+  dvc_database_name: dvc_db
+  dvc_track_folder_basepath: /home/amar/workspace/data/processed
 
 # ── API ──────────────────────────────────────────────────────────────────────
 api:
