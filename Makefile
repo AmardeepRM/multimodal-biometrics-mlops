@@ -38,6 +38,13 @@ api:
 mlflow-server:
 	mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db
 
+# ── PostgreSQL ───────────────────────────────────────────────────────────────
+db-init:
+	python scripts/init_db.py
+
+db-psql:
+	psql postgresql://biometrics:biometrics@localhost:5432/biometrics
+
 # ── Prefect ──────────────────────────────────────────────────────────────────
 prefect-server:
 	prefect server start

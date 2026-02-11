@@ -15,7 +15,7 @@ Schedules:
 
 from prefect import serve
 
-from orchestrator.flows import (
+from flows import (
     data_ingestion_flow,
     evaluation_drift_flow,
     full_pipeline_flow,
@@ -29,7 +29,7 @@ def deploy_all():
     # Data ingestion — runs daily at 2 AM, checks for new data
     data_dep = data_ingestion_flow.to_deployment(
         name="daily-data-ingestion",
-        cron="0 2 * * *",  # daily at 02:00
+        # cron="0 2 * * *",  # daily at 02:00
         description="Watch for new biometric data, preprocess, and version with DVC",
         tags=["data", "preprocessing", "daily"],
         parameters={"force_preprocess": False},
@@ -38,7 +38,7 @@ def deploy_all():
     # Training — runs weekly on Sunday at 4 AM
     train_dep = training_flow.to_deployment(
         name="weekly-model-training",
-        cron="0 4 * * 0",  # Sunday at 04:00
+        # cron="0 4 * * 0",  # Sunday at 04:00
         description="Train multimodal biometric model with latest data",
         tags=["training", "weekly"],
         parameters={},  # uses config defaults
@@ -47,7 +47,7 @@ def deploy_all():
     # Evaluation + drift — runs daily at 6 AM
     eval_dep = evaluation_drift_flow.to_deployment(
         name="daily-evaluation-drift",
-        cron="0 6 * * *",  # daily at 06:00
+        # cron="0 6 * * *",  # daily at 06:00
         description="Evaluate model performance and check for drift",
         tags=["evaluation", "drift", "daily"],
         parameters={"accuracy_threshold": 0.05, "f1_threshold": 0.05},

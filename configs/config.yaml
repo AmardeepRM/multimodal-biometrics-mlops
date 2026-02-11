@@ -61,12 +61,21 @@ mlflow:
 
 # ── DVC ──────────────────────────────────────────────────────────────────────
 dvc:
-  remote_name: local_storage
-  remote_url: /tmp/dvc-storage
-  git_remote_path: /home/amar/workspace/dvc/dvc_git
-  dvc_remote_path: /home/amar/workspace/dvc/dvc_db
+  git_remote_path: /home/ubuntu/Projects/dvc/dvc_git
+  dvc_remote_path: /home/ubuntu/Projects/dvc/dvc_db
   dvc_database_name: dvc_db
-  dvc_track_folder_basepath: /home/amar/workspace/data/processed
+  dvc_track_folder_basepath: /home/ubuntu/Projects/multimodal-biometrics-mlops/outputs
+  commit_msg: dvctest
+  branch: main
+  pushtag: dvctest
+  force: yes
+  pull_tag: dvctest
+
+# ── PostgreSQL (Pipeline Metadata) ──────────────────────────────────────────
+database:
+  url: postgresql://biometrics:biometrics@localhost:5432/biometrics
+  min_connections: 1
+  max_connections: 5
 
 # ── API ──────────────────────────────────────────────────────────────────────
 api:

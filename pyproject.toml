@@ -30,4 +30,5 @@ dependencies = [
     "httpx>=0.28.1",
     "prefect>=3.6.16",
     "pyyaml>=6.0.3",
+    "psycopg2-binary>=2.9.11",
 ]

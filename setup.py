@@ -12,6 +12,7 @@ setup(
         "omegaconf>=2.3.0",
         "ray>=2.9.0",
         "pyarrow>=14.0.0",
+        "psycopg2-binary>=2.9.9",
         "Pillow>=10.0.0",
         "numpy>=1.24.0",
         "scikit-learn>=1.3.0",

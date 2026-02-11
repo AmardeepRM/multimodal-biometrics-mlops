@@ -2,17 +2,32 @@
 
 Each task wraps existing src/ logic directly (no Hydra CLI).
 Tasks accept explicit parameters so Prefect can track and retry them.
+All pipeline events are logged to PostgreSQL via PipelineDB.
 """
 
 import json
 import logging
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
+import sys
+sys.path.append(".")  # Ensure src/ is importable
+from src.multimodal_biometrics.db.client import PipelineDB
 
 from prefect import task
 
 logger = logging.getLogger(__name__)
+
+
+def _get_db():
+    """Get a PipelineDB instance (fail-safe, returns None if unavailable)."""
+    try:
+
+        return PipelineDB()
+    except Exception as e:
+        logger.warning(f"PostgreSQL unavailable, skipping DB logging: {e}")
+        return None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -123,6 +138,18 @@ def run_preprocessing(
     )
 
     logger.info(f"Preprocessing complete: {valid}/{len(person_dirs)} persons")
+
+    # Log to PostgreSQL
+    db = _get_db()
+    if db:
+        db.log_data_ingestion(
+            raw_dir=raw_dir, num_files=len(person_dirs) * 3,
+            has_new_data=True, preprocessing_status="success",
+            num_persons=valid, cache_dir=cache_dir,
+            triggered_by="prefect_schedule",
+        )
+        db.close()
+
     return {"status": "success", "num_processed": valid, "cache_dir": cache_dir}
 
 
@@ -261,6 +288,35 @@ def run_training(
         "checkpoint_path": f"{checkpoint_dir}/best_model.pt",
     }
     logger.info(f"Training done: {result}")
+
+    # Log to PostgreSQL
+    db = _get_db()
+    if db:
+        training_id = db.log_training_run(
+            num_classes=full_ds.num_classes, train_size=len(train_idx),
+            val_size=len(val_idx), epochs_configured=epochs,
+            batch_size=batch_size, learning_rate=lr, dropout=dropout,
+            l2_reg=l2_reg, classifier_units=classifier_units,
+            fingerprint_frozen=fingerprint_frozen, use_amp=use_amp,
+            seed=seed, val_split=val_split,
+            early_stopping_enabled=early_stopping_enabled,
+            early_stopping_patience=early_stopping_patience,
+            early_stopping_monitor=early_stopping_monitor,
+            used_cache=full_ds.use_cache, triggered_by="prefect_schedule",
+        )
+        if training_id:
+            db.update_training_complete(
+                training_id=training_id,
+                status="success",
+                epochs_completed=len(history["train_loss"]),
+                best_val_accuracy=best_acc,
+                best_val_loss=best_loss,
+                epoch_history=history,
+                checkpoint_path=f"{checkpoint_dir}/best_model.pt",
+            )
+            result["db_training_id"] = training_id
+        db.close()
+
     return result
 
 
@@ -337,6 +393,28 @@ def run_evaluation(
 
     result = evaluator.run(val_loader, generate_plots=generate_plots)
     logger.info(f"Evaluation: {result['overall_metrics']}")
+
+    # Log to PostgreSQL
+    db = _get_db()
+    if db:
+        metrics = result.get("overall_metrics", {})
+        db.log_evaluation_run(
+            checkpoint_path=checkpoint_path,
+            accuracy=metrics.get("accuracy"),
+            precision_score=metrics.get("precision"),
+            recall=metrics.get("recall"),
+            f1_score=metrics.get("f1"),
+            num_samples=result.get("num_samples"),
+            num_classes=result.get("num_classes"),
+            classification_report=result.get("classification_report"),
+            confusion_matrix=result.get("confusion_matrix"),
+            report_path=f"{output_dir}/evaluation_report.json",
+            plots_generated=generate_plots,
+            status="success",
+            triggered_by="prefect_schedule",
+        )
+        db.close()
+
     return result
 
 

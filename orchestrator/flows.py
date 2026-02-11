@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 from prefect import flow
 
-from orchestrator.tasks import (
+from tasks import (
     check_model_drift,
     detect_new_data,
     dvc_version_data,

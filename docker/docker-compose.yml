@@ -7,6 +7,25 @@ x-shared-volumes: &shared-volumes
   - mlflow-data:/mlflow
 
 services:
+  # ── PostgreSQL (Pipeline Metadata) ───────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: biometrics-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: biometrics
+      POSTGRES_USER: biometrics
+      POSTGRES_PASSWORD: biometrics
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../src/multimodal_biometrics/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U biometrics"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # ── MLflow Tracking Server ────────────────────────────────────────────────
   mlflow:
     image: ghcr.io/mlflow/mlflow:v2.16.0
@@ -38,8 +57,10 @@ services:
     volumes: *shared-volumes
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - DATABASE_URL=postgresql://biometrics:biometrics@postgres:5432/biometrics
     depends_on:
       - mlflow
+      - postgres
 
   # ── Training Microservice ─────────────────────────────────────────────────
   training:
@@ -52,8 +73,10 @@ services:
     volumes: *shared-volumes
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - DATABASE_URL=postgresql://biometrics:biometrics@postgres:5432/biometrics
     depends_on:
       - mlflow
+      - postgres
 
   # ── Inference Microservice ────────────────────────────────────────────────
   inference:
@@ -66,8 +89,10 @@ services:
     volumes: *shared-volumes
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - DATABASE_URL=postgresql://biometrics:biometrics@postgres:5432/biometrics
     depends_on:
       - mlflow
+      - postgres
 
   # ── Evaluation Microservice ───────────────────────────────────────────────
   evaluation:
@@ -80,8 +105,10 @@ services:
     volumes: *shared-volumes
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - DATABASE_URL=postgresql://biometrics:biometrics@postgres:5432/biometrics
     depends_on:
       - mlflow
+      - postgres
 
   # ── Prefect Server (Orchestrator UI) ─────────────────────────────────────
   prefect-server:
@@ -111,11 +138,14 @@ services:
     environment:
       - PREFECT_API_URL=http://prefect-server:4200/api
       - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - DATABASE_URL=postgresql://biometrics:biometrics@postgres:5432/biometrics
     command: python orchestrator/deploy.py
     depends_on:
       - prefect-server
       - mlflow
+      - postgres
 
 volumes:
   mlflow-data:
   prefect-data:
+  postgres-data:

@@ -6,17 +6,6 @@ import hydra
 from omegaconf import DictConfig
 
 
-
-
-commit_msg = "dvctest"
-branch = "main"
-pushtag = "dvctest"
-force = "yes"
-
-pull_tag = "dvctest"
-
-
-
 @hydra.main(config_path="../configs", config_name="config.yaml", version_base=None)
 def main(cfg: DictConfig):
     input_data = Path(cfg.dvc.dvc_track_folder_basepath)
@@ -34,9 +23,9 @@ def main(cfg: DictConfig):
                 ['git', 'status'],
                 ['dvc', 'push'],
                 ['git', 'add', '--all'],
-                ['git', 'commit', '-m', f'{commit_msg}'],
-                ['git', 'push', '-u', 'origin', f'{branch}'],
-                ['git', 'tag', f'{pushtag}'],
+                ['git', 'commit', '-m', f'{self.cfg.dvc.commit_msg}'],
+                ['git', 'push', '-u', 'origin', f'{self.cfg.dvc.branch}'],
+                ['git', 'tag', f'{self.cfg.dvc.pushtag}'],
                 ['git', 'push', '--tags'],
             ]
             self.run_commands(commands)
@@ -44,8 +33,8 @@ def main(cfg: DictConfig):
         def pull(self):
             print("Starting DVC pull operation...")
             commands = [
-                ['git', 'checkout', pull_tag],
-                ['dvc', 'pull'] if force != "yes" else ['dvc', 'pull', '--force']
+                ['git', 'checkout', self.cfg.dvc.pull_tag],
+                ['dvc', 'pull'] if self.cfg.dvc.force != "yes" else ['dvc', 'pull', '--force']
             ]
             self.run_commands(commands)
 
@@ -79,9 +68,9 @@ def main(cfg: DictConfig):
                 dvc_ignore.unlink()
 
             # Remove the Git tag
-            print(f"Removing Git tag: {pushtag}")
-            self.run_command(['git', 'tag', '-d', pushtag])  # Delete local tag
-            self.run_command(['git', 'push', '--delete', 'origin', pushtag])  # Delete remote tag
+            print(f"Removing Git tag: {self.cfg.dvc.pushtag}")
+            self.run_command(['git', 'tag', '-d', self.cfg.dvc.pushtag])  # Delete local tag
+            self.run_command(['git', 'push', '--delete', 'origin', self.cfg.dvc.pushtag])  # Delete remote tag
 
 
         def run_command(self, command):
