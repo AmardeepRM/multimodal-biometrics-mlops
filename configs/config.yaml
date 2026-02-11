@@ -1,7 +1,10 @@
 # ── Data ─────────────────────────────────────────────────────────────────────
 data:
-  raw_dir: data/raw/IRIS and FINGERPRINT DATASET
+  # raw_dir: data/raw/IRIS and FINGERPRINT DATASET
   cache_dir: data/processed
+  raw_dir: raw-dir
+  bucket_name: "my-mlops-bucket-123"
+  s3_prefix: "raw/"
   num_people: 45
   num_workers: 4
   pin_memory: true

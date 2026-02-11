@@ -11,10 +11,28 @@ import os
 import shutil
 from datetime import datetime
 from pathlib import Path
+import subprocess
+import math
 import sys
 sys.path.append(".")  # Ensure src/ is importable
 from src.multimodal_biometrics.db.client import PipelineDB
+import mlflow
+from torch.utils.data import DataLoader, Subset
 
+from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset, create_train_val_split
+from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
+from src.multimodal_biometrics.pipeline.trainer import Trainer
+from src.multimodal_biometrics.utils.seed import set_seed
+from src.multimodal_biometrics.data.parquet_cache import cache_exists, save_modality_cache
+from src.multimodal_biometrics.data.preprocessing import (
+    discover_person_dirs,
+    preprocess_all_parallel,
+)
+from torch.utils.data import DataLoader, Subset
+
+from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset, create_train_val_split
+from src.multimodal_biometrics.pipeline.evaluator import Evaluator
+from src.multimodal_biometrics.utils.seed import set_seed
 from prefect import task
 
 logger = logging.getLogger(__name__)
@@ -103,12 +121,6 @@ def run_preprocessing(
     Args:
         force: If True, delete existing cache and re-run.
     """
-    from src.multimodal_biometrics.data.parquet_cache import cache_exists, save_modality_cache
-    from src.multimodal_biometrics.data.preprocessing import (
-        discover_person_dirs,
-        preprocess_all_parallel,
-    )
-
     if cache_exists(cache_dir) and not force:
         logger.info(f"Cache exists at {cache_dir}, skipping preprocessing")
         return {"status": "skipped", "reason": "cache_exists", "cache_dir": cache_dir}
@@ -156,8 +168,6 @@ def run_preprocessing(
 @task(name="dvc_version_data", retries=1)
 def dvc_version_data(cache_dir: str, tag: str | None = None) -> dict:
     """Version preprocessed data with DVC add + git commit."""
-    import subprocess
-
     tag = tag or datetime.now().strftime("data-%Y%m%d-%H%M%S")
 
     cmds = [
@@ -210,14 +220,6 @@ def run_training(
     mlflow_enabled: bool = True,
 ) -> dict:
     """Train the multimodal biometric model."""
-    import mlflow
-    from torch.utils.data import DataLoader, Subset
-
-    from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset, create_train_val_split
-    from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
-    from src.multimodal_biometrics.pipeline.trainer import Trainer
-    from src.multimodal_biometrics.utils.seed import set_seed
-
     set_seed(seed)
 
     full_ds = MultimodalBiometricDataset(
@@ -268,7 +270,6 @@ def run_training(
 
     history = trainer.fit(epochs=epochs)
 
-    import math
     best_acc = trainer.best_val_acc if math.isfinite(trainer.best_val_acc) else 0.0
     best_loss = trainer.best_val_loss if math.isfinite(trainer.best_val_loss) else 0.0
 
@@ -323,7 +324,7 @@ def run_training(
 @task(name="dvc_version_model", retries=1)
 def dvc_version_model(checkpoint_dir: str, tag: str | None = None) -> dict:
     """Version trained model with DVC."""
-    import subprocess
+    
 
     tag = tag or datetime.now().strftime("model-%Y%m%d-%H%M%S")
     best_path = f"{checkpoint_dir}/best_model.pt"
@@ -367,12 +368,6 @@ def run_evaluation(
     generate_plots: bool = True,
 ) -> dict:
     """Evaluate model and return metrics."""
-    from torch.utils.data import DataLoader, Subset
-
-    from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset, create_train_val_split
-    from src.multimodal_biometrics.pipeline.evaluator import Evaluator
-    from src.multimodal_biometrics.utils.seed import set_seed
-
     if not Path(checkpoint_path).exists():
         return {"status": "skipped", "reason": f"Checkpoint not found: {checkpoint_path}"}
 
