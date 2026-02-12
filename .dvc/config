@@ -1,4 +1,0 @@
-[core]
-    remote = dvc_db
-['remote "dvc_db"']
-    url = /home/ubuntu/Projects/dvc/dvc_db
