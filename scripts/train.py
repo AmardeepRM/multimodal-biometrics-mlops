@@ -67,25 +67,6 @@ def main(cfg: DictConfig) -> None:
             mlflow.set_experiment(cfg.mlflow.experiment_name)
             run_name = cfg.mlflow.run_name or f"train-ep{cfg.training.epochs}-lr{cfg.training.lr}"
             mlflow.start_run(run_name=run_name)
-
-            # Log all hyperparameters
-            flat_cfg = OmegaConf.to_container(cfg, resolve=True)
-            mlflow.log_params({
-                "epochs": cfg.training.epochs,
-                "batch_size": cfg.training.batch_size,
-                "lr": cfg.training.lr,
-                "seed": cfg.training.seed,
-                "dropout": cfg.model.dropout,
-                "l2_reg": cfg.model.l2_reg,
-                "classifier_units": cfg.model.classifier_units,
-                "fingerprint_frozen": cfg.model.fingerprint_frozen,
-                "early_stopping_enabled": cfg.training.early_stopping.enabled,
-                "early_stopping_patience": cfg.training.early_stopping.patience,
-                "early_stopping_monitor": cfg.training.early_stopping.monitor,
-                "num_classes": full_ds.num_classes,
-                "train_size": len(train_ds),
-                "val_size": len(val_ds),
-            })
             logger.info(f"MLflow run started: {run_name}")
         except Exception as e:
             logger.warning(f"MLflow setup failed: {e}. Continuing without MLflow.")
@@ -93,6 +74,33 @@ def main(cfg: DictConfig) -> None:
 
     # ── Trainer ──────────────────────────────────────────────────────────────
     es_cfg = cfg.training.early_stopping
+
+    # Collect all hyperparameters for MLflow tracking
+    mlflow_params = {
+        "epochs": cfg.training.epochs,
+        "batch_size": cfg.training.batch_size,
+        "lr": cfg.training.lr,
+        "seed": cfg.training.seed,
+        "dropout": cfg.model.dropout,
+        "l2_reg": cfg.model.l2_reg,
+        "classifier_units": cfg.model.classifier_units,
+        "fingerprint_backbone": cfg.model.fingerprint_backbone,
+        "fingerprint_frozen": cfg.model.fingerprint_frozen,
+        "use_amp": cfg.training.use_amp,
+        "val_split": cfg.training.val_split,
+        "early_stopping_enabled": es_cfg.enabled,
+        "early_stopping_patience": es_cfg.patience,
+        "early_stopping_monitor": es_cfg.monitor,
+        "early_stopping_min_delta": es_cfg.min_delta,
+        "num_classes": full_ds.num_classes,
+        "train_size": len(train_ds),
+        "val_size": len(val_ds),
+        "used_cache": full_ds.use_cache,
+        "iris_filters": str(cfg.model.iris_filters),
+        "fp_size": str(list(cfg.preprocessing.fingerprint_size)),
+        "iris_size": str(list(cfg.preprocessing.iris_size)),
+    }
+
     trainer = Trainer(
         model=model,
         train_loader=train_loader,
@@ -105,40 +113,19 @@ def main(cfg: DictConfig) -> None:
         early_stopping_min_delta=es_cfg.min_delta,
         early_stopping_monitor=es_cfg.monitor,
         mlflow_enabled=mlflow_enabled,
+        mlflow_params=mlflow_params,
+        registry_model_name=cfg.mlflow.registry_model_name,
     )
 
     history = trainer.fit(epochs=cfg.training.epochs)
 
-    # ── MLflow: log best model + register ────────────────────────────────────
+    # ── End MLflow run ───────────────────────────────────────────────────────
     if mlflow_enabled:
         try:
             import mlflow
-            import mlflow.pytorch
-
-            mlflow.log_metrics({
-                "best_val_acc": trainer.best_val_acc,
-                "best_val_loss": trainer.best_val_loss,
-            })
-
-            # Log best_model.pt as artifact
-            best_model_path = f"{cfg.training.checkpoint_dir}/best_model.pt"
-            mlflow.log_artifact(best_model_path, artifact_path="model")
-
-            # Register model in MLflow Model Registry
-            model_uri = f"runs:/{mlflow.active_run().info.run_id}/model"
-            mlflow.register_model(
-                model_uri=model_uri,
-                name=cfg.mlflow.registry_model_name,
-            )
-            logger.info(f"Model registered in MLflow as '{cfg.mlflow.registry_model_name}'")
-
             mlflow.end_run()
-        except Exception as e:
-            logger.warning(f"MLflow finalization failed: {e}")
-            try:
-                mlflow.end_run()
-            except Exception:
-                pass
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

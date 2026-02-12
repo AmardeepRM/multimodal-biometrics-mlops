@@ -36,12 +36,24 @@ class Trainer:
         early_stopping_monitor: str = "val_loss",
         # MLflow params
         mlflow_enabled: bool = False,
+        mlflow_params: dict | None = None,
+        registry_model_name: str = "multimodal-biometric-model",
     ):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.model = model.to(self.device)
         self.train_loader = train_loader
         self.val_loader = val_loader
         self.mlflow_enabled = mlflow_enabled
+        self._registry_model_name = registry_model_name
+
+        # Log all hyperparameters to MLflow at init time
+        if self.mlflow_enabled and mlflow_params:
+            try:
+                import mlflow
+                mlflow.log_params(mlflow_params)
+                logger.info(f"MLflow: logged {len(mlflow_params)} parameters")
+            except Exception as e:
+                logger.warning(f"MLflow param logging failed: {e}")
 
         # Detect if CUDA is actually available for AMP
         self.use_amp = use_amp and self.device == "cuda"
@@ -216,6 +228,44 @@ class Trainer:
         # Ensure best_val_loss is JSON-safe (never inf)
         if self.best_val_loss == float("inf"):
             self.best_val_loss = 0.0
+
+        # ── MLflow: log final metrics + artifact + register model ────────
+        if self.mlflow_enabled:
+            try:
+                import mlflow
+                import mlflow.pytorch
+
+                # Log best metrics
+                mlflow.log_metrics({
+                    "best_val_acc": self.best_val_acc,
+                    "best_val_loss": self.best_val_loss,
+                    "epochs_completed": stopped_epoch,
+                    "training_duration_sec": elapsed,
+                })
+
+                # Log best_model.pt as artifact
+                best_path = self.checkpoint_dir / "best_model.pt"
+                if best_path.exists():
+                    mlflow.log_artifact(str(best_path), artifact_path="model")
+                    logger.info(f"MLflow: logged artifact {best_path}")
+
+                    # Register model in Model Registry
+                    run_id = mlflow.active_run().info.run_id
+                    model_uri = f"runs:/{run_id}/model"
+                    try:
+                        result = mlflow.register_model(
+                            model_uri=model_uri,
+                            name=self._registry_model_name,
+                        )
+                        logger.info(
+                            f"MLflow: registered model '{self._registry_model_name}' "
+                            f"version {result.version}"
+                        )
+                    except Exception as reg_err:
+                        logger.warning(f"MLflow model registration failed: {reg_err}")
+
+            except Exception as e:
+                logger.warning(f"MLflow finalization failed: {e}")
 
         logger.info(
             f"Training done in {elapsed:.1f}s | "
