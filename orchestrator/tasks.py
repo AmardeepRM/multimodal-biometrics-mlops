@@ -15,9 +15,13 @@ import subprocess
 import math
 import sys
 sys.path.append(".")  # Ensure src/ is importable
-from src.multimodal_biometrics.db.client import PipelineDB
+# from src.multimodal_biometrics.db.client import PipelineDB
 import mlflow
 from torch.utils.data import DataLoader, Subset
+import boto3
+from datetime import datetime
+from pathlib import Path
+import json
 
 from src.multimodal_biometrics.data.dataset import MultimodalBiometricDataset, create_train_val_split
 from src.multimodal_biometrics.model.fusion import MultimodalBiometricModel
@@ -54,50 +58,94 @@ def _get_db():
 
 
 @task(name="detect_new_data", retries=2, retry_delay_seconds=10)
-def detect_new_data(raw_dir: str, state_file: str = "outputs/.data_state.json") -> dict:
-    """Check if raw data directory has changed since last run.
+def detect_new_data(
+    bucket_name: str,
+    s3_prefix: str = "raw/",
+    state_file: str = "outputs/.data_state.json",
+) -> dict:
+    """
+    Check if raw data in S3 has changed since last run.
 
-    Compares file count and latest modification time against saved state.
+    Compares BMP file count and latest S3 LastModified time
+    against saved state on local disk.
+
     Returns:
         {"has_new_data": bool, "num_files": int, "latest_mtime": str}
     """
-    raw_path = Path(raw_dir)
-    if not raw_path.exists():
-        raise FileNotFoundError(f"Raw data directory not found: {raw_dir}")
+    s3 = boto3.client("s3")
 
-    # Scan current state
-    bmp_files = list(raw_path.rglob("*.bmp")) + list(raw_path.rglob("*.BMP"))
-    current_count = len(bmp_files)
-    current_mtime = max((f.stat().st_mtime for f in bmp_files), default=0)
-    current_mtime_str = datetime.fromtimestamp(current_mtime).isoformat() if current_mtime else "none"
+    # -------- Scan CURRENT state in S3 --------
+    paginator = s3.get_paginator("list_objects_v2")
 
-    # Load previous state
+    bmp_keys = []
+    latest_mtime = 0.0
+
+    for page in paginator.paginate(Bucket=bucket_name, Prefix=s3_prefix):
+        if "Contents" not in page:
+            continue
+
+        for obj in page["Contents"]:
+            key = obj["Key"]
+
+            # keep only BMP files (case-insensitive)
+            if key.lower().endswith(".bmp"):
+                bmp_keys.append(key)
+
+                # Convert S3 time to epoch seconds
+                lm = obj["LastModified"].timestamp()
+                latest_mtime = max(latest_mtime, lm)
+
+    current_count = len(bmp_keys)
+    current_mtime_str = (
+        datetime.fromtimestamp(latest_mtime).isoformat()
+        if latest_mtime
+        else "none"
+    )
+
+    # -------- Load PREVIOUS state from local JSON --------
     state_path = Path(state_file)
+
     prev_count = 0
     prev_mtime = 0.0
+
     if state_path.exists():
         with open(state_path) as f:
             prev = json.load(f)
             prev_count = prev.get("num_files", 0)
             prev_mtime = prev.get("latest_mtime_epoch", 0.0)
 
-    has_new = current_count != prev_count or current_mtime > prev_mtime
+    # -------- Compare --------
+    has_new = (current_count != prev_count) or (latest_mtime > prev_mtime)
 
-    # Save current state
+    # -------- Save NEW state locally --------
     state_path.parent.mkdir(parents=True, exist_ok=True)
+
     with open(state_path, "w") as f:
-        json.dump({
-            "num_files": current_count,
-            "latest_mtime_epoch": current_mtime,
-            "latest_mtime": current_mtime_str,
-            "checked_at": datetime.now().isoformat(),
-        }, f, indent=2)
+        json.dump(
+            {
+                "bucket": bucket_name,
+                "s3_prefix": s3_prefix,
+                "num_files": current_count,
+                "latest_mtime_epoch": latest_mtime,
+                "latest_mtime": current_mtime_str,
+                "checked_at": datetime.now().isoformat(),
+            },
+            f,
+            indent=2,
+        )
 
     logger.info(
-        f"Data check: {current_count} files, latest={current_mtime_str}, "
-        f"new_data={has_new} (prev={prev_count} files)"
+        f"S3 Data check: {current_count} BMP files in s3://{bucket_name}/{s3_prefix}, "
+        f"latest={current_mtime_str}, new_data={has_new} "
+        f"(prev={prev_count} files)"
     )
-    return {"has_new_data": has_new, "num_files": current_count, "latest_mtime": current_mtime_str}
+
+    return {
+        "has_new_data": has_new,
+        "num_files": current_count,
+        "latest_mtime": current_mtime_str,
+    }
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -226,6 +274,26 @@ def run_training(
         raw_dir=raw_dir, num_people=num_people,
         fp_size=fp_size, iris_size=iris_size, cache_dir=cache_dir,
     )
+
+    # Fallback: if cache returned 0 samples, retry without cache
+    if len(full_ds) == 0 and cache_dir:
+        logger.warning("Cache returned 0 samples — falling back to raw BMP loading")
+        full_ds = MultimodalBiometricDataset(
+            raw_dir=raw_dir, num_people=num_people,
+            fp_size=fp_size, iris_size=iris_size, cache_dir=None,
+        )
+
+    print("Raw dir:", raw_dir)
+    print("Files found:", len(os.listdir(raw_dir)))
+    print("Full dataset size:", len(full_ds))
+    print("Using cache:", full_ds.use_cache)
+
+    if len(full_ds) == 0:
+        raise ValueError(
+            f"No samples found in {raw_dir} with num_people={num_people}. "
+            f"Check that the directory contains numbered person folders (1/, 2/, ...) "
+            f"each with Fingerprint/, left/, right/ subfolders containing .bmp files."
+        )
     train_idx, val_idx = create_train_val_split(full_ds, val_split=val_split, seed=seed)
 
     train_loader = DataLoader(Subset(full_ds, train_idx), batch_size=batch_size, shuffle=True)
@@ -377,6 +445,16 @@ def run_evaluation(
         raw_dir=raw_dir, num_people=num_people,
         fp_size=fp_size, iris_size=iris_size, cache_dir=cache_dir,
     )
+
+    if len(full_ds) == 0 and cache_dir:
+        logger.warning("Cache returned 0 samples — falling back to raw BMP loading")
+        full_ds = MultimodalBiometricDataset(
+            raw_dir=raw_dir, num_people=num_people,
+            fp_size=fp_size, iris_size=iris_size, cache_dir=None,
+        )
+
+    if len(full_ds) == 0:
+        return {"status": "skipped", "reason": f"No samples found in {raw_dir}"}
     _, val_idx = create_train_val_split(full_ds, val_split=val_split, seed=seed)
     val_loader = DataLoader(Subset(full_ds, val_idx), batch_size=16, shuffle=False)
 

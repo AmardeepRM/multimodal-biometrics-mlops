@@ -13,8 +13,14 @@ from pathlib import Path
 
 import yaml
 from prefect import flow
+import boto3
+import os
+import shutil
+from pathlib import Path
+import hydra
+from omegaconf import DictConfig
 
-from tasks import (
+from orchestrator.tasks import (
     check_model_drift,
     detect_new_data,
     dvc_version_data,
@@ -37,6 +43,55 @@ def _load_config(config_path: str = "configs/config.yaml") -> dict:
 # ─────────────────────────────────────────────────────────────────────────────
 # FLOW 1: DATA INGESTION — watch for new data → preprocess → DVC version
 # ─────────────────────────────────────────────────────────────────────────────
+@hydra.main(config_path="../configs", config_name="config", version_base=None)
+def download_raw_from_s3(cfg: DictConfig) -> str:
+    """
+    Download S3 raw folder into a temporary working directory.
+
+    Returns:
+        local_temp_path (str)
+    """
+    s3 = boto3.client("s3")
+
+    temp_path = Path(cfg.data.temp_dir)
+
+    # Clean old temp folder if exists
+    if temp_path.exists():
+        logger.info(f"Removing old temp folder: {temp_path}")
+        shutil.rmtree(temp_path)
+
+    temp_path.mkdir(parents=True, exist_ok=True)
+
+    paginator = s3.get_paginator("list_objects_v2")
+
+    logger.info(f"Downloading s3://{cfg.s3.bucket_name}/{cfg.s3.s3_prefix} → {temp_path}")
+
+    total_files = 0
+
+    for page in paginator.paginate(Bucket=cfg.s3.bucket_name, Prefix=cfg.s3.s3_prefix):
+        if "Contents" not in page:
+            continue
+
+        for obj in page["Contents"]:
+            key = obj["Key"]
+
+            # Skip folder placeholders
+            if key.endswith("/"):
+                continue
+
+            relative_path = os.path.relpath(key, cfg.s3.s3_prefix)
+            local_file_path = temp_path / relative_path
+
+            local_file_path.parent.mkdir(parents=True, exist_ok=True)
+
+            logger.info(f"Downloading: {key}")
+            s3.download_file(cfg.s3.bucket_name, key, str(local_file_path))
+
+            total_files += 1
+
+    logger.info(f"Download complete. {total_files} files downloaded.")
+
+    return str(temp_path)
 
 
 @flow(name="data-ingestion", log_prints=True, retries=1)
@@ -49,19 +104,25 @@ def data_ingestion_flow(force_preprocess: bool = False) -> dict:
         force_preprocess: If True, re-run preprocessing even if cache exists.
     """
     cfg = _load_config()
+    bucket_name = cfg["s3"]["bucket_name"]
+    s3_prefix = cfg["s3"]["s3_prefix"]
+    state_file = cfg["data"]["state_file"]
+
 
     # Step 1: Check for new data
-    data_state = detect_new_data(raw_dir=cfg["data"]["raw_dir"])
+    data_state = detect_new_data(bucket_name,s3_prefix,state_file)
 
     if not data_state["has_new_data"] and not force_preprocess:
         print(f"No new data detected ({data_state['num_files']} files unchanged). Skipping.")
         return {"status": "skipped", "reason": "no_new_data"}
-
-    print(f"New data detected! {data_state['num_files']} files, latest: {data_state['latest_mtime']}")
+    else:
+        print(f"New data detected! {data_state['num_files']} files, latest: {data_state['latest_mtime']}")
+        local_raw_dir = download_raw_from_s3()
+        print(f"The raw data download path: {local_raw_dir}")
 
     # Step 2: Run preprocessing
     preprocess_result = run_preprocessing(
-        raw_dir=cfg["data"]["raw_dir"],
+        raw_dir=cfg["data"]["temp_dir"],
         cache_dir=cfg["data"]["cache_dir"],
         num_people=cfg["data"]["num_people"],
         fp_size=tuple(cfg["preprocessing"]["fingerprint_size"]),
@@ -73,6 +134,7 @@ def data_ingestion_flow(force_preprocess: bool = False) -> dict:
 
     # Step 3: Version with DVC
     dvc_result = dvc_version_data(cache_dir=cfg["data"]["cache_dir"])
+    logger.info(f"DVC Status: {dvc_result}")
 
     return {
         "status": "success",
@@ -105,7 +167,7 @@ def training_flow(
 
     # Step 1: Train
     train_result = run_training(
-        raw_dir=cfg["data"]["raw_dir"],
+        raw_dir=t["dataset_path"],
         cache_dir=cfg["data"]["cache_dir"],
         num_people=cfg["data"]["num_people"],
         fp_size=tuple(p["fingerprint_size"]),

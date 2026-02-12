@@ -1,20 +1,25 @@
 # ── Data ─────────────────────────────────────────────────────────────────────
 data:
   # raw_dir: data/raw/IRIS and FINGERPRINT DATASET
-  cache_dir: data/processed
-  raw_dir: raw-dir
-  bucket_name: "my-mlops-bucket-123"
-  s3_prefix: "raw/"
+  cache_dir: temp/processed
+  raw_dir: raw_dir/raw
   num_people: 45
   num_workers: 4
   pin_memory: true
+  temp_dir: temp/raw
+  state_file: outputs/.data_state.json
+
+s3:
+    s3_prefix: "raw/"
+    bucket_name: "my-mlops-bucket-123"
+    
 
 # ── Preprocessing (Ray) ─────────────────────────────────────────────────────
 preprocessing:
   fingerprint_size: [128, 128]
   iris_size: [64, 64]
   num_cpus: 4
-  batch_size: 32
+  batch_size: 8
 
 # ── Model ────────────────────────────────────────────────────────────────────
 model:
@@ -27,6 +32,7 @@ model:
 
 # ── Training ─────────────────────────────────────────────────────────────────
 training:
+  dataset_path: /home/ubuntu/Projects/multimodal-biometrics-mlops/temp/raw/IRIS_and_FINGERPRINT_DATASET
   epochs: 50
   batch_size: 8
   lr: 0.0001
@@ -67,7 +73,7 @@ dvc:
   git_remote_path: /home/ubuntu/Projects/dvc/dvc_git
   dvc_remote_path: /home/ubuntu/Projects/dvc/dvc_db
   dvc_database_name: dvc_db
-  dvc_track_folder_basepath: /home/ubuntu/Projects/multimodal-biometrics-mlops/outputs
+  dvc_track_folder_basepath: /home/ubuntu/Projects/outputs
   commit_msg: dvctest
   branch: main
   pushtag: dvctest

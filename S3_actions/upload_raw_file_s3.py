@@ -17,11 +17,11 @@ def upload_directory_to_s3(cfg: DictConfig) -> None:
             local_path = os.path.join(root, filename)
 
             relative_path = os.path.relpath(local_path, cfg.data.raw_dir)
-            s3_key = os.path.join(cfg.data.s3_prefix, relative_path)
+            s3_key = os.path.join(cfg.s3.s3_prefix, relative_path)
 
-            print(f"Uploading: {local_path}  -->  s3://{cfg.data.bucket_name}/{s3_key}")
+            print(f"Uploading: {local_path}  -->  s3://{cfg.s3.bucket_name}/{s3_key}")
 
-            s3.upload_file(local_path, cfg.data.bucket_name, s3_key)
+            s3.upload_file(local_path, cfg.s3.bucket_name, s3_key)
             uploaded_files += 1
 
     print(f"\n Upload complete! Total files uploaded: {uploaded_files}")
