@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+import sys
+sys.path.append(".")
 
 
 def _make_dataset(root: Path, n: int = 3) -> None:

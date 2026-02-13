@@ -1,6 +1,8 @@
 """Tests verifying model architectures match the notebook."""
 
 import torch
+import sys
+sys.path.append(".")
 
 
 class TestIrisCNN:

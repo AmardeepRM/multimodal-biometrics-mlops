@@ -4,7 +4,8 @@ import json
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-
+import sys
+sys.path.append(".")
 import numpy as np
 import torch
 from PIL import Image

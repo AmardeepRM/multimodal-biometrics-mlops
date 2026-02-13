@@ -4,99 +4,7 @@ Production MLOps pipeline for multimodal biometric recognition (fingerprint + ir
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                  Prefect Orchestrator (orchestrator/)                    │
-│                                                                         │
-│  ┌─ data-ingestion (daily 02:00) ─────────────────────────────────────┐ │
-│  │  detect_new_data → run_preprocessing → dvc_version_data            │ │
-│  └────────────────────────────────────────────────────────────────────┘ │
-│  ┌─ model-training (weekly Sunday 04:00) ─────────────────────────────┐ │
-│  │  run_training (MLflow tracked) → dvc_version_model                 │ │
-│  └────────────────────────────────────────────────────────────────────┘ │
-│  ┌─ evaluation-drift (daily 06:00) ───────────────────────────────────┐ │
-│  │  run_evaluation → check_model_drift → send_drift_alert             │ │
-│  └────────────────────────────────────────────────────────────────────┘ │
-├─────────────────────────────────────────────────────────────────────────┤
-│                        Hydra Config (configs/config.yaml)               │
-├───────────────┬───────────────┬────────────────┬────────────────────────┤
-│  Preprocessing│   Training    │   Inference    │     Evaluation         │
-│  Ray parallel │ MobileNetV2   │  Load ckpt     │  Confusion matrix      │
-│  → parquet    │ + IrisCNN     │  Predict       │  Classification report │
-│  cache        │ + Fusion      │  Top-K scores  │  ROC curves            │
-│               │ EarlyStopping │                │  Drift detection       │
-│               │ MLflow track  │                │  MLflow log artifacts  │
-├───────────────┴───────────────┴────────────────┴────────────────────────┤
-│                    FastAPI (4 microservice routers)                      │
-├───────────────┬───────────────┬────────────────┬────────────────────────┤
-│ POST /preprocess/run │ POST /train/run │ POST /predict/triplet │ POST /evaluate/run │
-├───────────────┴───────────────┴────────────────┴────────────────────────┤
-│                    Docker Compose (7 containers)                         │
-│   preprocessing:8001 │ training:8002 │ inference:8003 │ evaluation:8004  │
-│          mlflow:5000 │ prefect-server:4200 │ prefect-worker             │
-├─────────────────────────────────────────────────────────────────────────┤
-│                    DVC Pipeline (dvc.yaml)                               │
-│              preprocess → train → evaluate                               │
-│          data/processed versioned │ best_model.pt versioned              │
-└─────────────────────────────────────────────────────────────────────────┘
-```
-
-## Project Structure
-
-```
-├── configs/config.yaml                 # All hyperparams + MLflow/DVC/API/Prefect config
-├── orchestrator/                        # Prefect orchestration (NEW)
-│   ├── tasks.py                        # Atomic tasks (data watch, preprocess, train, eval, drift)
-│   ├── flows.py                        # Composed flows with scheduling
-│   └── deploy.py                       # Deployment registration
-├── src/multimodal_biometrics/
-│   ├── data/
-│   │   ├── preprocessing.py            # Ray parallel preprocessing
-│   │   ├── parquet_cache.py            # PyArrow caching
-│   │   └── dataset.py                  # PyTorch Dataset (cache-aware)
-│   ├── model/
-│   │   ├── fingerprint_mobilenet.py    # MobileNetV2 frozen backbone
-│   │   ├── iris_cnn.py                 # CNN (shared left/right)
-│   │   └── fusion.py                   # Feature concat + classifier
-│   ├── pipeline/
-│   │   ├── trainer.py                  # Training + EarlyStopping + MLflow
-│   │   ├── inference.py                # Inference pipeline
-│   │   └── evaluator.py               # Evaluation pipeline
-│   └── utils/
-│       ├── seed.py
-│       ├── metrics.py
-│       └── early_stopping.py           # EarlyStopping callback (NEW)
-├── api/                                # FastAPI (NEW)
-│   ├── schemas/models.py              # Pydantic request/response models
-│   └── routers/
-│       ├── preprocessing.py            # POST /preprocess/run
-│       ├── training.py                 # POST /train/run
-│       ├── inference.py                # POST /predict/triplet, /predict/subject
-│       └── evaluation.py              # POST /evaluate/run
-├── scripts/
-│   ├── preprocess.py
-│   ├── train.py                        # Updated with MLflow + early stopping
-│   ├── predict.py
-│   ├── evaluate.py                     # Evaluation script (NEW)
-│   └── setup_dvc.sh                    # DVC initialization (NEW)
-├── docker/                             # Docker (NEW)
-│   ├── Dockerfile.base
-│   ├── Dockerfile.preprocessing
-│   ├── Dockerfile.training
-│   ├── Dockerfile.inference
-│   ├── Dockerfile.evaluation
-│   └── docker-compose.yml             # 4 services + MLflow
-├── dvc.yaml                            # DVC pipeline (NEW)
-├── .dvc/config                         # DVC remote config (NEW)
-├── tests/
-│   ├── test_dataset.py
-│   ├── test_model.py
-│   ├── test_pipeline.py                # Updated with early stopping + evaluator
-│   └── test_api.py                     # API tests (NEW)
-├── main.py                             # FastAPI app entry point
-├── Makefile
-└── requirements.txt
-```
+![Architecture diagram](architecture_diagram.png)
 
 ## Setup
 
@@ -107,6 +15,8 @@ pip install -e ".[dev,dvc]"
 kaggle datasets download -d ninadmehendale/multimodal-iris-fingerprint-biometric-data
 unzip multimodal-iris-fingerprint-biometric-data.zip -d data/raw/
 
+# Initialize DVC
+bash scripts/setup_dvc.sh
 ```
 
 ## Usage

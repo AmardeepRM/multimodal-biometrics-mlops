@@ -6,6 +6,8 @@ from main import app
 
 client = TestClient(app)
 
+import sys
+sys.path.append(".")
 
 class TestHealthEndpoint:
     def test_health_check(self):
